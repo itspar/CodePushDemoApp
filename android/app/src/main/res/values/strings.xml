@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">CodePushDemoApp</string>
+    <string moduleConfig="true" name="CodePushDeploymentKey">VyqqXeWBG0PeZSPhJKHiujHOfdbT4kCk2QHtXl</string>
+    <string moduleConfig="true" name="CodePushServerUrl">https://d96a-2401-4900-1c66-8982-1116-d223-710a-6e7b.ngrok-free.app</string>
+</resources>

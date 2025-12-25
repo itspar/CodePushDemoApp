@@ -1,0 +1,14 @@
+{
+  "appName": "App1",
+  "serverUrl": "https://server.codepush.online",
+  "deploymentKey": {
+    "ios": {
+      "Production": "VyqqXeWBG0PeZSPhJKHiujHOfdbT4kCk2QHtXl",
+      "Staging": "YOUR_IOS_STAGING_KEY"
+    },
+    "android": {
+      "Production": "VyqqXeWBG0PeZSPhJKHiujHOfdbT4kCk2QHtXl",
+      "Staging": "YOUR_ANDROID_STAGING_KEY"
+    }
+  }
+}
