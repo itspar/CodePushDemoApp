@@ -5,7 +5,6 @@
 
 import React, { useEffect, useState } from 'react';
 import {
-  SafeAreaView,
   ScrollView,
   StatusBar,
   StyleSheet,
@@ -13,9 +12,12 @@ import {
   View,
   Button,
   Alert,
+  Platform,
+  NativeModules,
   useColorScheme,
 } from 'react-native';
 import CodePush from '@itspar/codepush-sdk';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
 function App(): React.JSX.Element {
   const isDarkMode = useColorScheme() === 'dark';
@@ -24,9 +26,28 @@ function App(): React.JSX.Element {
   const [currentBundleId, setCurrentBundleId] = useState('Loading...');
 
   useEffect(() => {
-    // Check for updates on app start
-    loadCurrentBundleInfo();
-    checkForUpdates();
+    const init = async () => {
+      try {
+        // Get the native CodePush device ID and model name
+        const config = await NativeModules.CodePush.getConfiguration();
+        const deviceId: string = config?.clientUniqueId ?? 'unknown';
+        const deviceName: string =
+          (Platform.OS === 'ios'
+            ? (Platform.constants as any)?.systemName   // e.g. "iPhone"
+            : (Platform.constants as any)?.Model)       // e.g. "Pixel 7"
+          ?? Platform.OS;
+
+        CodePush.setDeviceInfo({ id: deviceId, deviceName });
+      } catch {
+        // Non-critical — device tracking still works via the SDK's own clientUniqueId
+      }
+
+      // Check for updates on app start
+      loadCurrentBundleInfo();
+      checkForUpdates();
+    };
+
+    init();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -53,7 +74,7 @@ function App(): React.JSX.Element {
     try {
       setSyncMessage('Checking for updates..');
       const update = await CodePush.checkForUpdate();
-      
+
       if (update) {
         setUpdateInfo(update);
         setSyncMessage(`Update available: ${update.label || 'New version'}`);
@@ -66,6 +87,9 @@ function App(): React.JSX.Element {
           ]
         );
       } else {
+        // null means: no update available OR server requested rollback.
+        // When rollback is triggered, the SDK calls clearUpdatesAndRestartApp()
+        // before returning null, so the app will restart automatically.
         setSyncMessage('App is up to date!');
       }
     } catch (error: any) {
@@ -213,6 +237,25 @@ function App(): React.JSX.Element {
             />
           </View>
 
+          <View style={styles.deviceInfoCard}>
+            <Text style={[styles.deviceInfoTitle, { color: textColor }]}>
+              📊 Device Analytics
+            </Text>
+            <Text style={[styles.deviceInfoText, { color: textColor }]}>
+              This device is automatically tracked in the admin panel after the
+              first update check or status report.
+            </Text>
+            <Text style={[styles.deviceInfoText, { color: textColor }]}>
+              To assign a custom ID or label, call{' '}
+              <Text style={styles.codeText}>CodePush.setDeviceInfo()</Text>{' '}
+              before the first sync (see the commented example in{' '}
+              <Text style={styles.codeText}>App.tsx</Text>).
+            </Text>
+            <Text style={[styles.deviceInfoMeta, { color: textColor }]}>
+              Platform: {Platform.OS === 'ios' ? 'iOS' : 'Android'}
+            </Text>
+          </View>
+
           <View style={styles.instructionsContainer}>
             <Text style={[styles.instructionsTitle, { color: textColor }]}>
               Testing Instructions:
@@ -228,6 +271,12 @@ function App(): React.JSX.Element {
             </Text>
             <Text style={[styles.instructionsText, { color: textColor }]}>
               4. Click "Sync Updates" to download and install
+            </Text>
+            <Text style={[styles.instructionsText, { color: textColor }]}>
+              5. View per-device history in the admin panel → Device Analytics
+            </Text>
+            <Text style={[styles.instructionsText, { color: textColor }]}>
+              6. (Optional) Call CodePush.setDeviceInfo() to tag this device
             </Text>
           </View>
         </View>
@@ -313,6 +362,37 @@ const styles = StyleSheet.create({
     fontSize: 14,
     marginVertical: 3,
     paddingLeft: 10,
+  },
+  deviceInfoCard: {
+    marginTop: 20,
+    marginBottom: 10,
+    padding: 15,
+    backgroundColor: '#e0f2fe',
+    borderRadius: 8,
+    borderLeftWidth: 4,
+    borderLeftColor: '#164e63',
+  },
+  deviceInfoTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+    marginBottom: 8,
+  },
+  deviceInfoText: {
+    fontSize: 13,
+    marginBottom: 6,
+    lineHeight: 20,
+  },
+  deviceInfoMeta: {
+    fontSize: 12,
+    marginTop: 4,
+    opacity: 0.7,
+    fontStyle: 'italic',
+  },
+  codeText: {
+    fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+    fontSize: 12,
+    backgroundColor: '#bae6fd',
+    color: '#0c4a6e',
   },
 });
 
