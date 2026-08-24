@@ -1,106 +1,132 @@
 /**
- * CodePush Demo App
- * Testing end-to-end OTA updates
+ * ItSpar CodePush — Demo App
+ * End-to-end showcase for self-hosted OTA updates.
  */
 
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
+  Alert,
+  NativeModules,
+  Platform,
+  RefreshControl,
   ScrollView,
   StatusBar,
   StyleSheet,
   Text,
   View,
-  Button,
-  Alert,
-  Platform,
-  NativeModules,
-  useColorScheme,
 } from 'react-native';
 import CodePush from '@itspar/codepush-sdk';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import config from './codepush-config.json';
+import { spacing, typography } from './src/theme';
+import { useTheme } from './src/theme/useTheme';
+import { Badge, Tone } from './src/components/Badge';
+import { Button } from './src/components/Button';
+import { Card } from './src/components/Card';
+import { CodeBlock } from './src/components/CodeBlock';
+import { FeatureTile } from './src/components/FeatureTile';
+import { Hero } from './src/components/Hero';
+import { InfoRow } from './src/components/InfoRow';
+import { ProgressBar } from './src/components/ProgressBar';
+import { SectionHeader } from './src/components/SectionHeader';
+import { Step } from './src/components/Step';
+
+const APP_VERSION = '1.0.0';
+const DEPLOYMENT = 'Production';
+
+type Status = 'idle' | 'checking' | 'available' | 'downloading' | 'installing' | 'uptodate' | 'error';
+
+const STATUS_TONE: Record<Status, Tone> = {
+  idle: 'neutral',
+  checking: 'info',
+  available: 'brand',
+  downloading: 'info',
+  installing: 'info',
+  uptodate: 'success',
+  error: 'danger',
+};
+
+const STATUS_LABEL: Record<Status, string> = {
+  idle: 'Ready',
+  checking: 'Checking',
+  available: 'Update available',
+  downloading: 'Downloading',
+  installing: 'Installing',
+  uptodate: 'Up to date',
+  error: 'Error',
+};
+
+const FEATURES = [
+  {
+    icon: '⚡',
+    title: 'Instant rollout',
+    description: 'Ship JS and asset fixes in seconds — no store review queue.',
+  },
+  {
+    icon: '🛡️',
+    title: 'Safe rollback',
+    description: 'Server-triggered rollback restores the last healthy bundle automatically.',
+  },
+  {
+    icon: '🎯',
+    title: 'Staged releases',
+    description: 'Target Staging or Production per platform with independent deployment keys.',
+  },
+  {
+    icon: '📊',
+    title: 'Device analytics',
+    description: 'Per-device install history and adoption rates in the ItSpar admin panel.',
+  },
+  {
+    icon: '🗜️',
+    title: 'Brotli diffs',
+    description: 'Differential bundles keep OTA payloads small on metered networks.',
+  },
+  {
+    icon: '🔐',
+    title: 'Self-hosted',
+    description: 'Your server, your keys, your data — no third-party dependency.',
+  },
+];
+
 function App(): React.JSX.Element {
-  const isDarkMode = useColorScheme() === 'dark';
-  const [syncMessage, setSyncMessage] = useState('');
+  const { colors, isDark } = useTheme();
+
+  const [status, setStatus] = useState<Status>('idle');
+  const [syncMessage, setSyncMessage] = useState('Ready to check for updates');
+  const [progress, setProgress] = useState(0);
   const [updateInfo, setUpdateInfo] = useState<any>(null);
-  const [currentBundleId, setCurrentBundleId] = useState('Loading...');
+  const [bundleId, setBundleId] = useState('Loading…');
+  const [bundleLabel, setBundleLabel] = useState('—');
+  const [deviceId, setDeviceId] = useState('—');
+  const [refreshing, setRefreshing] = useState(false);
+  const [busy, setBusy] = useState(false);
 
-  useEffect(() => {
-    const init = async () => {
-      try {
-        // Get the native CodePush device ID and model name
-        const config = await NativeModules.CodePush.getConfiguration();
-        const deviceId: string = config?.clientUniqueId ?? 'unknown';
-        const deviceName: string =
-          (Platform.OS === 'ios'
-            ? (Platform.constants as any)?.systemName   // e.g. "iPhone"
-            : (Platform.constants as any)?.Model)       // e.g. "Pixel 7"
-          ?? Platform.OS;
-
-        CodePush.setDeviceInfo({ id: deviceId, deviceName });
-      } catch {
-        // Non-critical — device tracking still works via the SDK's own clientUniqueId
-      }
-
-      // Check for updates on app start
-      loadCurrentBundleInfo();
-      checkForUpdates();
-    };
-
-    init();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  const loadCurrentBundleInfo = async () => {
+  const loadCurrentBundleInfo = useCallback(async () => {
     try {
-      const metadata = await CodePush.getUpdateMetadata(
-        CodePush.UpdateState.RUNNING,
-      );
+      const metadata = await CodePush.getUpdateMetadata(CodePush.UpdateState.RUNNING);
 
       if (metadata) {
-        setCurrentBundleId(
-          metadata.packageHash || metadata.label || 'CodePush update bundle',
-        );
+        setBundleId(metadata.packageHash || metadata.label || 'CodePush update bundle');
+        setBundleLabel(metadata.label || 'CodePush bundle');
       } else {
-        setCurrentBundleId('Embedded bundle');
+        setBundleId('Embedded bundle');
+        setBundleLabel('Binary (no OTA applied)');
       }
     } catch (error) {
-      setCurrentBundleId('Unavailable');
+      setBundleId('Unavailable');
+      setBundleLabel('Unavailable');
       console.error('CodePush metadata error:', error);
     }
-  };
+  }, []);
 
-  const checkForUpdates = async () => {
-    try {
-      setSyncMessage('Checking for updates..');
-      const update = await CodePush.checkForUpdate();
+  const syncUpdates = useCallback(() => {
+    setBusy(true);
+    setStatus('checking');
+    setProgress(0);
+    setSyncMessage('Starting sync…');
 
-      if (update) {
-        setUpdateInfo(update);
-        setSyncMessage(`Update available: ${update.label || 'New version'}`);
-        Alert.alert(
-          'Update Available',
-          `A new update is available. Would you like to install it?`,
-          [
-            { text: 'Later', style: 'cancel' },
-            { text: 'Install', onPress: () => syncUpdates() }
-          ]
-        );
-      } else {
-        // null means: no update available OR server requested rollback.
-        // When rollback is triggered, the SDK calls clearUpdatesAndRestartApp()
-        // before returning null, so the app will restart automatically.
-        setSyncMessage('App is up to date!');
-      }
-    } catch (error: any) {
-      setSyncMessage(`Error: ${error.message}`);
-      console.error('CodePush check error:', error);
-    }
-  };
-
-  const syncUpdates = () => {
-    setSyncMessage('Syncing update...');
-    
     CodePush.sync(
       {
         updateDialog: {
@@ -111,288 +137,361 @@ function App(): React.JSX.Element {
         },
         installMode: CodePush.InstallMode.IMMEDIATE,
       },
-      (status) => {
-        switch (status) {
+      status_ => {
+        switch (status_) {
           case CodePush.SyncStatus.CHECKING_FOR_UPDATE:
-            setSyncMessage('Checking for update...');
+            setStatus('checking');
+            setSyncMessage('Checking for update…');
             break;
           case CodePush.SyncStatus.DOWNLOADING_PACKAGE:
-            setSyncMessage('Downloading update...');
+            setStatus('downloading');
+            setSyncMessage('Downloading update…');
             break;
           case CodePush.SyncStatus.INSTALLING_UPDATE:
-            setSyncMessage('Installing update...');
+            setStatus('installing');
+            setSyncMessage('Installing update…');
             break;
           case CodePush.SyncStatus.UP_TO_DATE:
-            setSyncMessage('App is up to date!');
+            setStatus('uptodate');
+            setSyncMessage('You are running the latest release.');
+            setBusy(false);
             break;
           case CodePush.SyncStatus.UPDATE_INSTALLED:
-            setSyncMessage('Update installed! Restarting...');
+            setStatus('installing');
+            setSyncMessage('Update installed — restarting…');
+            break;
+          case CodePush.SyncStatus.UNKNOWN_ERROR:
+            setStatus('error');
+            setSyncMessage('Sync failed. Check the server URL and deployment key.');
+            setBusy(false);
             break;
         }
       },
       ({ receivedBytes, totalBytes }) => {
-        const progress = ((receivedBytes / totalBytes) * 100).toFixed(0);
-        setSyncMessage(`Downloading: ${progress}%`);
-      }
+        const ratio = totalBytes > 0 ? receivedBytes / totalBytes : 0;
+        setProgress(ratio);
+        setStatus('downloading');
+        setSyncMessage(`Downloading — ${(ratio * 100).toFixed(0)}%`);
+      },
     );
-  };
+  }, []);
 
-  const getMetadata = async () => {
+  const checkForUpdates = useCallback(async () => {
+    try {
+      setBusy(true);
+      setStatus('checking');
+      setSyncMessage('Contacting the ItSpar CodePush server…');
+      const update = await CodePush.checkForUpdate();
+
+      if (update) {
+        setUpdateInfo(update);
+        setStatus('available');
+        setSyncMessage(`Update available: ${update.label || 'new version'}`);
+        Alert.alert(
+          'Update available',
+          'A new update is available. Would you like to install it now?',
+          [
+            { text: 'Later', style: 'cancel' },
+            { text: 'Install', onPress: () => syncUpdates() },
+          ],
+        );
+      } else {
+        // null means: no update available OR server requested rollback.
+        // When rollback is triggered, the SDK calls clearUpdatesAndRestartApp()
+        // before returning null, so the app will restart automatically.
+        setUpdateInfo(null);
+        setStatus('uptodate');
+        setSyncMessage('You are running the latest release.');
+      }
+    } catch (error: any) {
+      setStatus('error');
+      setSyncMessage(error.message);
+      console.error('CodePush check error:', error);
+    } finally {
+      setBusy(false);
+    }
+  }, [syncUpdates]);
+
+  const getMetadata = useCallback(async () => {
     try {
       const metadata = await CodePush.getUpdateMetadata();
       if (metadata) {
-        Alert.alert(
-          'Current Update Metadata',
-          JSON.stringify(metadata, null, 2)
-        );
+        Alert.alert('Current update metadata', JSON.stringify(metadata, null, 2));
       } else {
-        Alert.alert('No Update', 'Running the original bundle');
+        Alert.alert('No update', 'This device is running the original embedded bundle.');
       }
     } catch (error: any) {
       Alert.alert('Error', error.message);
     }
-  };
+  }, []);
 
-  const backgroundStyle = {
-    backgroundColor: isDarkMode ? '#000' : '#fff',
-    flex: 1,
-  };
+  const onRefresh = useCallback(async () => {
+    setRefreshing(true);
+    await loadCurrentBundleInfo();
+    await checkForUpdates();
+    setRefreshing(false);
+  }, [checkForUpdates, loadCurrentBundleInfo]);
 
-  const textColor = isDarkMode ? '#fff' : '#000';
+  useEffect(() => {
+    const init = async () => {
+      try {
+        // Get the native CodePush device ID and model name
+        const nativeConfig = await NativeModules.CodePush.getConfiguration();
+        const id: string = nativeConfig?.clientUniqueId ?? 'unknown';
+        const deviceName: string =
+          (Platform.OS === 'ios'
+            ? (Platform.constants as any)?.systemName // e.g. "iPhone"
+            : (Platform.constants as any)?.Model) ?? // e.g. "Pixel 7"
+          Platform.OS;
+
+        setDeviceId(id);
+        CodePush.setDeviceInfo({ id, deviceName });
+      } catch {
+        // Non-critical — device tracking still works via the SDK's own clientUniqueId
+      }
+
+      loadCurrentBundleInfo();
+      checkForUpdates();
+    };
+
+    init();
+  }, [checkForUpdates, loadCurrentBundleInfo]);
+
+  const showProgress = status === 'downloading' || status === 'installing';
 
   return (
-    <SafeAreaView style={backgroundStyle}>
+    <SafeAreaView style={[styles.flex, { backgroundColor: colors.bg }]} edges={['top', 'left', 'right']}>
       <StatusBar
-        barStyle={isDarkMode ? 'light-content' : 'dark-content'}
-        backgroundColor={backgroundStyle.backgroundColor}
+        barStyle={isDark ? 'light-content' : 'dark-content'}
+        backgroundColor={colors.bg}
       />
       <ScrollView
+        style={styles.flex}
+        contentContainerStyle={styles.content}
+        showsVerticalScrollIndicator={false}
         contentInsetAdjustmentBehavior="automatic"
-        style={backgroundStyle}>
-        <View style={styles.container}>
-          <Text style={[styles.title, { color: textColor }]}>
-            CodePush Demo App
-          </Text>
-          
-          <Text style={[styles.version, { color: textColor }]}>
-            Version 1.0.0
-          </Text>
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={onRefresh}
+            tintColor={colors.primary}
+            colors={[colors.primary]}
+          />
+        }>
+        <Hero
+          version={APP_VERSION}
+          channel={DEPLOYMENT}
+          platform={Platform.OS === 'ios' ? 'iOS' : 'Android'}
+        />
 
-          <View style={styles.bundleInfoContainer}>
-            <Text style={[styles.bundleInfoLabel, { color: textColor }]}> 
-              Current Bundle ID:
-            </Text>
-            <Text style={[styles.bundleInfoValue, { color: textColor }]}> 
-              {currentBundleId}
-            </Text>
+        {/* ── Live update status ─────────────────────────────── */}
+        <Card>
+          <View style={styles.statusHeader}>
+            <Text style={[typography.overline, { color: colors.textFaint }]}>Update status</Text>
+            <Badge label={STATUS_LABEL[status]} tone={STATUS_TONE[status]} dot />
           </View>
 
-          <View style={styles.statusContainer}>
-            <Text style={[styles.statusLabel, { color: textColor }]}>
-              Status:
-            </Text>
-            <Text style={[styles.statusText, { color: textColor }]}>
-              {syncMessage || 'Ready to check for updates'}
-            </Text>
-          </View>
+          <Text style={[typography.body, { color: colors.text, marginTop: spacing.sm }]}>
+            {syncMessage}
+          </Text>
 
-          {updateInfo && (
-            <View style={styles.updateInfoContainer}>
-              <Text style={[styles.updateInfoTitle, { color: textColor }]}>
-                Update Details:
-              </Text>
-              <Text style={[styles.updateInfoText, { color: textColor }]}>
-                Label: {updateInfo.label || 'N/A'}
-              </Text>
-              <Text style={[styles.updateInfoText, { color: textColor }]}>
-                Description: {updateInfo.description || 'No description'}
-              </Text>
-              <Text style={[styles.updateInfoText, { color: textColor }]}>
-                Mandatory: {updateInfo.isMandatory ? 'Yes' : 'No'}
-              </Text>
+          {showProgress ? (
+            <View style={{ marginTop: spacing.md }}>
+              <ProgressBar progress={status === 'installing' ? 1 : progress} />
             </View>
-          )}
+          ) : null}
 
-          <View style={styles.buttonContainer}>
-            <Button
-              title="Check for Updates"
-              onPress={checkForUpdates}
-              color="#007AFF"
-            />
-          </View>
+          <View style={[styles.divider, { backgroundColor: colors.border }]} />
 
-          <View style={styles.buttonContainer}>
+          <InfoRow label="Running bundle" value={bundleLabel} />
+          <InfoRow label="Package hash" value={bundleId} monospace />
+          <InfoRow label="Deployment" value={DEPLOYMENT} />
+          <InfoRow label="Server" value={config.serverUrl} last />
+        </Card>
+
+        {/* ── Actions ────────────────────────────────────────── */}
+        <View style={styles.actions}>
+          <Button
+            label="Check for updates"
+            icon="🔍"
+            onPress={checkForUpdates}
+            loading={busy && status === 'checking'}
+          />
+          <View style={styles.actionRow}>
             <Button
-              title="Sync Updates"
+              label="Sync now"
+              icon="⬇️"
+              variant="secondary"
               onPress={syncUpdates}
-              color="#34C759"
+              style={styles.actionHalf}
             />
-          </View>
-
-          <View style={styles.buttonContainer}>
             <Button
-              title="Get Update Metadata"
+              label="Metadata"
+              icon="📄"
+              variant="ghost"
               onPress={getMetadata}
-              color="#FF9500"
+              style={styles.actionHalf}
             />
-          </View>
-
-          <View style={styles.deviceInfoCard}>
-            <Text style={[styles.deviceInfoTitle, { color: textColor }]}>
-              📊 Device Analytics
-            </Text>
-            <Text style={[styles.deviceInfoText, { color: textColor }]}>
-              This device is automatically tracked in the admin panel after the
-              first update check or status report.
-            </Text>
-            <Text style={[styles.deviceInfoText, { color: textColor }]}>
-              To assign a custom ID or label, call{' '}
-              <Text style={styles.codeText}>CodePush.setDeviceInfo()</Text>{' '}
-              before the first sync (see the commented example in{' '}
-              <Text style={styles.codeText}>App.tsx</Text>).
-            </Text>
-            <Text style={[styles.deviceInfoMeta, { color: textColor }]}>
-              Platform: {Platform.OS === 'ios' ? 'iOS' : 'Android'}
-            </Text>
-          </View>
-
-          <View style={styles.instructionsContainer}>
-            <Text style={[styles.instructionsTitle, { color: textColor }]}>
-              Testing Instructions:
-            </Text>
-            <Text style={[styles.instructionsText, { color: textColor }]}>
-              1. Register this app with CodePush CLI
-            </Text>
-            <Text style={[styles.instructionsText, { color: textColor }]}>
-              2. Release an update using the CLI
-            </Text>
-            <Text style={[styles.instructionsText, { color: textColor }]}>
-              3. Click "Check for Updates" to see available updates
-            </Text>
-            <Text style={[styles.instructionsText, { color: textColor }]}>
-              4. Click "Sync Updates" to download and install
-            </Text>
-            <Text style={[styles.instructionsText, { color: textColor }]}>
-              5. View per-device history in the admin panel → Device Analytics
-            </Text>
-            <Text style={[styles.instructionsText, { color: textColor }]}>
-              6. (Optional) Call CodePush.setDeviceInfo() to tag this device
-            </Text>
           </View>
         </View>
+
+        {/* ── Pending update details ─────────────────────────── */}
+        {updateInfo ? (
+          <Card
+            title="Pending update"
+            subtitle="Fetched from the deployment channel"
+            icon="🚀"
+            accent={colors.accent}>
+            <InfoRow label="Label" value={updateInfo.label || 'N/A'} />
+            <InfoRow label="Description" value={updateInfo.description || 'No description'} />
+            <InfoRow label="Mandatory" value={updateInfo.isMandatory ? 'Yes' : 'No'} />
+            <InfoRow
+              label="Size"
+              value={
+                updateInfo.packageSize
+                  ? `${(updateInfo.packageSize / 1024).toFixed(1)} KB`
+                  : 'Unknown'
+              }
+              last
+            />
+          </Card>
+        ) : null}
+
+        {/* ── What ItSpar CodePush is ────────────────────────── */}
+        <SectionHeader title="About ItSpar CodePush" />
+        <Card>
+          <Text style={[typography.body, { color: colors.textMuted }]}>
+            <Text style={{ color: colors.text, fontWeight: '700' }}>ItSpar CodePush</Text> is a
+            self-hosted over-the-air update platform for React Native. Push JavaScript bundles and
+            assets straight to installed apps — bug fixes, copy changes and feature flags land in
+            minutes instead of waiting on an App Store or Play Store review.
+          </Text>
+          <View style={{ height: spacing.md }} />
+          <Text style={[typography.body, { color: colors.textMuted }]}>
+            It is a drop-in replacement for the retired Microsoft CodePush service: the same SDK
+            surface (<Mono>sync</Mono>, <Mono>checkForUpdate</Mono>, <Mono>getUpdateMetadata</Mono>)
+            backed by your own server, your own deployment keys and your own analytics.
+          </Text>
+        </Card>
+
+        <View style={styles.grid}>
+          {FEATURES.map(f => (
+            <FeatureTile key={f.title} {...f} />
+          ))}
+        </View>
+
+        {/* ── Stack ──────────────────────────────────────────── */}
+        <SectionHeader title="This app’s configuration" />
+        <Card icon="⚙️" title="Runtime configuration" subtitle="Read from codepush-config.json">
+          <InfoRow label="App name" value={config.appName} />
+          <InfoRow label="SDK" value="@itspar/codepush-sdk" />
+          <InfoRow label="React Native" value="0.83.1" />
+          <InfoRow label="Check frequency" value="Manual" />
+          <InfoRow label="Install mode" value="Immediate" />
+          <InfoRow label="Device ID" value={deviceId} monospace last />
+        </Card>
+
+        {/* ── Try it ─────────────────────────────────────────── */}
+        <SectionHeader title="Try an OTA update" hint="≈ 2 min" />
+        <Card>
+          <Step
+            index={1}
+            title="Edit the JavaScript"
+            description="Change a string in App.tsx — for example the version constant at the top."
+          />
+          <Step
+            index={2}
+            title="Release to a deployment"
+            description="Bundle and upload with the ItSpar CodePush CLI."
+          />
+          <Step
+            index={3}
+            title="Pull the update"
+            description="Tap “Check for updates”, then install. The app restarts on the new bundle."
+          />
+          <Step
+            index={4}
+            title="Watch the rollout"
+            description="Adoption and per-device history appear in the admin panel under Device Analytics."
+            last
+          />
+          <View style={{ height: spacing.lg }} />
+          <CodeBlock
+            lines={[
+              'code-push-itspar login',
+              `code-push-itspar release-react ${config.appName} ios \\`,
+              "    --deploymentName Staging --compression brotli",
+              'code-push-itspar deployment history App1 Staging',
+            ]}
+          />
+        </Card>
+
+        {/* ── Analytics ──────────────────────────────────────── */}
+        <Card
+          title="Device analytics"
+          subtitle="Tracked automatically"
+          icon="📊"
+          accent={colors.info}>
+          <Text style={[typography.body, { color: colors.textMuted }]}>
+            This device registers with the admin panel after its first update check or status
+            report. To attach a custom identifier or a human-readable label, call{' '}
+            <Mono>CodePush.setDeviceInfo()</Mono> before the first sync — this app does that on
+            startup in <Mono>App.tsx</Mono>.
+          </Text>
+        </Card>
+
+        <Text style={[typography.caption, styles.footer, { color: colors.textFaint }]}>
+          ItSpar CodePush Demo · v{APP_VERSION} · {Platform.OS === 'ios' ? 'iOS' : 'Android'}
+          {'\n'}
+          Pull down to refresh the update status.
+        </Text>
       </ScrollView>
     </SafeAreaView>
   );
 }
 
+/** Inline monospace token for prose. */
+function Mono({ children }: { children: React.ReactNode }) {
+  const { colors } = useTheme();
+  return (
+    <Text style={[styles.mono, { color: colors.primary, backgroundColor: colors.primarySoft }]}>
+      {children}
+    </Text>
+  );
+}
+
 const styles = StyleSheet.create({
-  container: {
-    padding: 20,
+  flex: { flex: 1 },
+  content: {
+    padding: spacing.lg,
+    paddingBottom: spacing.xxl,
   },
-  title: {
-    fontSize: 28,
-    fontWeight: 'bold',
-    textAlign: 'center',
-    marginVertical: 20,
+  statusHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
   },
-  version: {
-    fontSize: 16,
-    textAlign: 'center',
-    marginBottom: 30,
-    opacity: 0.7,
+  divider: {
+    height: StyleSheet.hairlineWidth,
+    marginTop: spacing.lg,
+    marginBottom: spacing.xs,
   },
-  bundleInfoContainer: {
-    marginBottom: 20,
-    padding: 15,
-    backgroundColor: '#e8f5e9',
-    borderRadius: 8,
+  actions: { gap: spacing.md, marginBottom: spacing.md },
+  actionRow: { flexDirection: 'row', gap: spacing.md },
+  actionHalf: { flex: 1 },
+  grid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: spacing.md,
   },
-  bundleInfoLabel: {
-    fontSize: 16,
-    fontWeight: '600',
-    marginBottom: 5,
-  },
-  bundleInfoValue: {
-    fontSize: 14,
-  },
-  statusContainer: {
-    marginVertical: 20,
-    padding: 15,
-    backgroundColor: '#f0f0f0',
-    borderRadius: 8,
-  },
-  statusLabel: {
-    fontSize: 16,
-    fontWeight: '600',
-    marginBottom: 5,
-  },
-  statusText: {
-    fontSize: 14,
-  },
-  updateInfoContainer: {
-    marginVertical: 15,
-    padding: 15,
-    backgroundColor: '#e3f2fd',
-    borderRadius: 8,
-  },
-  updateInfoTitle: {
-    fontSize: 16,
-    fontWeight: '600',
-    marginBottom: 10,
-  },
-  updateInfoText: {
-    fontSize: 14,
-    marginBottom: 5,
-  },
-  buttonContainer: {
-    marginVertical: 10,
-  },
-  instructionsContainer: {
-    marginTop: 30,
-    padding: 15,
-    backgroundColor: '#fff3cd',
-    borderRadius: 8,
-  },
-  instructionsTitle: {
-    fontSize: 18,
-    fontWeight: '600',
-    marginBottom: 10,
-  },
-  instructionsText: {
-    fontSize: 14,
-    marginVertical: 3,
-    paddingLeft: 10,
-  },
-  deviceInfoCard: {
-    marginTop: 20,
-    marginBottom: 10,
-    padding: 15,
-    backgroundColor: '#e0f2fe',
-    borderRadius: 8,
-    borderLeftWidth: 4,
-    borderLeftColor: '#164e63',
-  },
-  deviceInfoTitle: {
-    fontSize: 16,
-    fontWeight: '700',
-    marginBottom: 8,
-  },
-  deviceInfoText: {
-    fontSize: 13,
-    marginBottom: 6,
-    lineHeight: 20,
-  },
-  deviceInfoMeta: {
-    fontSize: 12,
-    marginTop: 4,
-    opacity: 0.7,
-    fontStyle: 'italic',
-  },
-  codeText: {
+  mono: {
     fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
     fontSize: 12,
-    backgroundColor: '#bae6fd',
-    color: '#0c4a6e',
+  },
+  footer: {
+    textAlign: 'center',
+    marginTop: spacing.xl,
+    lineHeight: 18,
   },
 });
 
