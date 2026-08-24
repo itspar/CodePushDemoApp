@@ -1,0 +1,53 @@
+# Pullora AI code review — https://pullora.ai/docs/ai-review-yml
+version: 1
+
+reviewMode: standard
+
+minInlineConfidence: 0.85
+minSummaryConfidence: 0.65
+
+categories:
+  - BUG
+  - SECURITY
+  - PERFORMANCE
+  - MAINTAINABILITY
+  - TESTING
+
+ignore:
+  - "package-lock.json"
+  - "yarn.lock"
+  - "bundles/**"
+  - ".codepush/**"
+  - "ios/Pods/**"
+  - "ios/**/*.pbxproj"
+  - "android/gradle/**"
+  - "android/**/*.pro"
+  - "vendor/**"
+  - "**/*.min.js"
+
+rules:
+  # --- Design system ---
+  - Screens and components must take colours, spacing, radii and type from src/theme; no hard-coded hex values or magic numbers outside src/theme.
+  - New UI must render correctly in both light and dark mode; use useTheme() rather than reading useColorScheme() directly.
+  - Reusable UI belongs in src/components as a small presentational component; do not grow App.tsx with one-off views.
+
+  # --- React Native correctness ---
+  - Animated values must use useRef so they survive re-renders, and Animated.timing on layout props (width, height) must set useNativeDriver to false.
+  - Every effect, subscription, timer or listener must be cleaned up on unmount.
+  - Do not silently swallow errors in catch blocks; surface them in the UI state or log them with context.
+  - Interactive elements must be touch-accessible: accessibilityRole, accessibilityState and a hit area of at least 44x44.
+
+  # --- CodePush / OTA ---
+  - Never commit real deployment keys, server credentials or tokens; codepush-config.json must hold placeholders only.
+  - CodePush sync status and download-progress callbacks must keep the UI status state consistent, including the error and up-to-date paths.
+  - Treat a null result from checkForUpdate as "no update or rollback requested" — do not assume it only means up to date.
+  - Changes to the native bundle path, deployment keys or install mode must be called out in the PR description, since they cannot be fixed by an OTA update.
+
+  # --- Repo hygiene ---
+  - TypeScript `any` needs a comment justifying it.
+  - Keep the app dependency-free for UI concerns; adding a UI kit, icon or gradient package needs explicit justification.
+
+reviewDraftPRs: false
+
+baseBranches:
+  - main
